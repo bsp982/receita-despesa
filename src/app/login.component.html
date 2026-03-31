@@ -1,0 +1,40 @@
+<div class="login-panel panel">
+  <h2 class="login-title">Entrar</h2>
+  <p class="login-hint">Use a mesma conta configurada no Supabase (e-mail e senha).</p>
+
+  @if (erro()) {
+    <p class="login-erro" role="alert">{{ erro() }}</p>
+  }
+
+  <form class="form-stack" (ngSubmit)="entrar()">
+    <label class="field">
+      <span>E-mail</span>
+      <input type="email" name="email" [(ngModel)]="email" required autocomplete="email" />
+    </label>
+    <label class="field">
+      <span>Senha</span>
+      <input
+        type="password"
+        name="password"
+        [(ngModel)]="password"
+        required
+        autocomplete="current-password"
+        minlength="6"
+      />
+    </label>
+    <div class="login-actions">
+      <button type="submit" class="btn btn-primary" [disabled]="loading()">Entrar</button>
+      <button type="button" class="btn btn-ghost" [disabled]="loading()" (click)="criarConta()">
+        Criar conta
+      </button>
+    </div>
+  </form>
+
+  @if (!supabase.isConfigured()) {
+    <p class="login-aviso">
+      Preencha <code>supabaseUrl</code> e <code>supabaseAnonKey</code> em
+      <code>src/environments/environment.ts</code> e rode o SQL em
+      <code>supabase/schema.sql</code> no painel do Supabase.
+    </p>
+  }
+</div>

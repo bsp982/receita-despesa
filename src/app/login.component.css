@@ -1,0 +1,45 @@
+.login-panel {
+  max-width: 400px;
+  margin: 3rem auto;
+  padding: 1.75rem;
+}
+
+.login-title {
+  font-family: var(--font-display, Georgia, serif);
+  margin: 0 0 0.5rem;
+  color: var(--accent, #7c9cff);
+}
+
+.login-hint {
+  margin: 0 0 1.25rem;
+  color: var(--muted, #8b9aab);
+  font-size: 0.9rem;
+}
+
+.login-erro {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.85rem;
+  background: rgba(232, 124, 124, 0.12);
+  border: 1px solid rgba(232, 124, 124, 0.35);
+  border-radius: 10px;
+  color: var(--danger, #e87c7c);
+  font-size: 0.9rem;
+}
+
+.login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.login-aviso {
+  margin: 1.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted, #8b9aab);
+  line-height: 1.5;
+}
+
+.login-aviso code {
+  font-size: 0.75rem;
+  word-break: break-all;
+}
