@@ -13,13 +13,21 @@ const outPath = join(root, 'src/environments/environment.prod.generated.ts');
 const url = String(process.env.SUPABASE_URL || '').trim();
 const key = String(process.env.SUPABASE_ANON_KEY || '').trim();
 
-const isVercel = process.env.VERCEL === '1';
+// Na Vercel costuma ser "1".
+const onVercel = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
 
-if (isVercel && (!url || !key)) {
+if (onVercel && (!url || !key)) {
   console.error(
-    '\n[Vercel] Defina as variáveis de ambiente SUPABASE_URL e SUPABASE_ANON_KEY no projeto (Settings → Environment Variables) e faça um novo deploy.\n',
+    '\n[Vercel] Defina SUPABASE_URL e SUPABASE_ANON_KEY em Settings → Environment Variables (Production).\n' +
+      'O comando de build tem de ser npm run build (já definido em vercel.json com framework "Other").\n',
   );
   process.exit(1);
+}
+
+// Fora da Vercel, sem env: mantém o ficheiro do repo (evita diff após cada build local).
+if (!onVercel && (!url || !key)) {
+  console.log('write-environment-prod: sem SUPABASE_* — usa environment.prod.generated.ts do repositório.');
+  process.exit(0);
 }
 
 const content = `/* Gerado por scripts/write-environment-prod.mjs — não editar */
@@ -32,8 +40,4 @@ export const environment = {
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, content, 'utf8');
-if (url && key) {
-  console.log('write-environment-prod: credenciais Supabase aplicadas ao build de produção.');
-} else {
-  console.log('write-environment-prod: supabaseUrl/supabaseAnonKey vazios (build local sem env).');
-}
+console.log('write-environment-prod: credenciais Supabase aplicadas ao build de produção.');

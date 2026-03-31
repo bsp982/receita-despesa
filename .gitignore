@@ -43,6 +43,3 @@ Thumbs.db
 
 # Chaves locais (opcional: copia environment.ts e preenche aqui; não commitar)
 src/environments/environment.local.ts
-
-# Gerado em cada build (CI/Vercel injeta SUPABASE_*)
-src/environments/environment.prod.generated.ts

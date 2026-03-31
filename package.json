@@ -10,7 +10,7 @@
   },
   "private": true,
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=18.19.0"
   },
   "dependencies": {
     "@angular/common": "^19.2.0",
