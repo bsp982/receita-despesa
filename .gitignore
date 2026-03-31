@@ -40,3 +40,7 @@ testem.log
 # System files
 .DS_Store
 Thumbs.db
+
+# Chaves locais (opcional: copia environment.ts e preenche aqui; não commitar)
+src/environments/environment.local.ts
+#serve#
