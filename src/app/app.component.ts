@@ -1,14 +1,17 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AuthService } from './auth.service';
 import { FinancasService } from './financas.service';
+import { LoginComponent } from './login.component';
 
 @Component({
   selector: 'app-root',
-  imports: [FormsModule],
+  imports: [FormsModule, LoginComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
 export class AppComponent {
+  readonly auth = inject(AuthService);
   readonly financas = inject(FinancasService);
 
   receitaData = this.financas.todayISO();
@@ -47,43 +50,60 @@ export class AppComponent {
     if (tipos.length) {
       this.despesaTipo = tipos[0];
     }
+
+    effect(() => {
+      if (!this.auth.initialized()) return;
+      const u = this.auth.user();
+      void this.financas.syncForUser(u);
+    });
   }
 
-  submeterReceita(): void {
+  async submeterReceita(): Promise<void> {
     const v = this.receitaValor;
     if (!this.receitaData || !this.receitaDescricao.trim() || v == null || v < 0) return;
-    this.financas.addReceita(this.receitaData, this.receitaDescricao, v);
-    this.receitaDescricao = '';
-    this.receitaValor = null;
-    this.receitaData = this.financas.todayISO();
+    try {
+      await this.financas.addReceita(this.receitaData, this.receitaDescricao, v);
+      this.receitaDescricao = '';
+      this.receitaValor = null;
+      this.receitaData = this.financas.todayISO();
+    } catch (e) {
+      window.alert(this.msgErro(e));
+    }
   }
 
-  submeterDespesa(): void {
+  async submeterDespesa(): Promise<void> {
     const v = this.despesaValor;
     let tipo = this.despesaTipo?.trim() ?? '';
     const extra = this.novoTipo.trim();
-    if (extra) {
-      this.financas.ensureTipo(extra);
-      tipo = extra;
-      this.novoTipo = '';
+    try {
+      if (extra) {
+        await this.financas.ensureTipo(extra);
+        tipo = extra;
+        this.novoTipo = '';
+      }
+      if (!this.despesaData || !this.despesaDescricao.trim() || !tipo || v == null || v < 0) return;
+      await this.financas.addDespesa(this.despesaData, this.despesaDescricao, v, tipo);
+      this.despesaDescricao = '';
+      this.despesaValor = null;
+      this.despesaData = this.financas.todayISO();
+      this.despesaTipo = tipo;
+    } catch (e) {
+      window.alert(this.msgErro(e));
     }
-    if (!this.despesaData || !this.despesaDescricao.trim() || !tipo || v == null || v < 0) return;
-    this.financas.addDespesa(this.despesaData, this.despesaDescricao, v, tipo);
-    this.despesaDescricao = '';
-    this.despesaValor = null;
-    this.despesaData = this.financas.todayISO();
-    this.despesaTipo = tipo;
   }
 
-  onNovoTipoEnter(event: Event): void {
+  async onNovoTipoEnter(event: Event): Promise<void> {
     const ke = event as KeyboardEvent;
     if (ke.key !== 'Enter') return;
     ke.preventDefault();
     const t = this.novoTipo.trim();
-    if (t) {
-      this.financas.ensureTipo(t);
+    if (!t) return;
+    try {
+      await this.financas.ensureTipo(t);
       this.despesaTipo = t;
       this.novoTipo = '';
+    } catch (e) {
+      window.alert(this.msgErro(e));
     }
   }
 
@@ -99,6 +119,30 @@ export class AppComponent {
     input.click();
   }
 
+  async excluirReceita(id: string): Promise<void> {
+    try {
+      await this.financas.removeReceita(id);
+    } catch (e) {
+      window.alert(this.msgErro(e));
+    }
+  }
+
+  async excluirDespesa(id: string): Promise<void> {
+    try {
+      await this.financas.removeDespesa(id);
+    } catch (e) {
+      window.alert(this.msgErro(e));
+    }
+  }
+
+  async sair(): Promise<void> {
+    try {
+      await this.auth.signOut();
+    } catch (e) {
+      window.alert(this.msgErro(e));
+    }
+  }
+
   onArquivoImportado(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -106,22 +150,26 @@ export class AppComponent {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        const text = String(reader.result ?? '');
-        const parsed = JSON.parse(text) as unknown;
-        if (
-          !window.confirm(
-            'Substituir todos os dados deste navegador pelos do arquivo? Esta ação não pode ser desfeita.',
-          )
-        ) {
-          return;
+      void (async () => {
+        try {
+          const text = String(reader.result ?? '');
+          const parsed = JSON.parse(text) as unknown;
+          if (
+            !window.confirm(
+              'Substituir todos os dados na nuvem (desta conta) pelo conteúdo do arquivo? Os lançamentos atuais serão apagados.',
+            )
+          ) {
+            return;
+          }
+          await this.financas.importFromParsed(parsed);
+          const t = this.tipos();
+          this.despesaTipo = t.includes(this.despesaTipo) ? this.despesaTipo : (t[0] ?? '');
+        } catch (e) {
+          window.alert(
+            e instanceof Error ? e.message : 'Arquivo inválido ou falha ao importar. Verifique o JSON.',
+          );
         }
-        this.financas.importFromParsed(parsed);
-        const t = this.tipos();
-        this.despesaTipo = t.includes(this.despesaTipo) ? this.despesaTipo : (t[0] ?? '');
-      } catch {
-        window.alert('Arquivo inválido. Use um JSON exportado por esta aplicação.');
-      }
+      })();
     };
     reader.readAsText(file, 'UTF-8');
   }
@@ -134,5 +182,9 @@ export class AppComponent {
     const [y, m, d] = iso.split('-');
     if (!y || !m || !d) return iso;
     return `${d}/${m}/${y}`;
+  }
+
+  private msgErro(e: unknown): string {
+    return e instanceof Error ? e.message : 'Ocorreu um erro.';
   }
 }

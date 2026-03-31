@@ -37,6 +37,20 @@ body {
   background: var(--bg-deep);
 }
 
+.app-loading {
+  margin: 3rem auto;
+  max-width: 1120px;
+  padding: 0 1.25rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.sync-badge {
+  font-size: 0.8rem;
+  color: var(--muted);
+  align-self: center;
+}
+
 .bg-mesh {
   position: fixed;
   inset: 0;
