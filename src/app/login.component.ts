@@ -15,8 +15,15 @@ export class LoginComponent {
 
   email = '';
   password = '';
+  readonly mostrarSenha = signal(false);
   readonly loading = signal(false);
+  /** Qual ação está em curso (para texto nos botões). */
+  readonly acaoLoading = signal<'entrar' | 'criar' | null>(null);
   readonly erro = signal<string | null>(null);
+
+  alternarVisibilidadeSenha(): void {
+    this.mostrarSenha.update((v) => !v);
+  }
 
   async entrar(): Promise<void> {
     if (!this.supabase.isConfigured()) {
@@ -25,12 +32,14 @@ export class LoginComponent {
     }
     this.erro.set(null);
     this.loading.set(true);
+    this.acaoLoading.set('entrar');
     try {
       await this.auth.signInWithPassword(this.email.trim(), this.password);
     } catch (e) {
       this.erro.set(e instanceof Error ? e.message : 'Falha ao entrar');
     } finally {
       this.loading.set(false);
+      this.acaoLoading.set(null);
     }
   }
 
@@ -41,6 +50,7 @@ export class LoginComponent {
     }
     this.erro.set(null);
     this.loading.set(true);
+    this.acaoLoading.set('criar');
     try {
       const { needsEmailConfirm } = await this.auth.signUpWithPassword(this.email.trim(), this.password);
       if (needsEmailConfirm) {
@@ -53,6 +63,7 @@ export class LoginComponent {
       this.erro.set(e instanceof Error ? e.message : 'Falha ao criar conta');
     } finally {
       this.loading.set(false);
+      this.acaoLoading.set(null);
     }
   }
 }
