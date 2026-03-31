@@ -1,5 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import type { User } from '@supabase/supabase-js';
+import { environment } from '../environments/environment';
 import { SupabaseService } from './supabase.service';
 
 @Injectable({ providedIn: 'root' })
@@ -31,7 +32,11 @@ export class AuthService {
 
   async signInWithPassword(email: string, password: string): Promise<void> {
     if (!this.supabase.isConfigured()) {
-      throw new Error('Configure o Supabase em environment.ts antes de entrar.');
+      throw new Error(
+        environment.production
+          ? 'Supabase não configurado no deploy (SUPABASE_URL e SUPABASE_ANON_KEY).'
+          : 'Configure o Supabase em environment.ts antes de entrar.',
+      );
     }
     const { error } = await this.supabase.client.auth.signInWithPassword({ email, password });
     if (error) throw error;
@@ -39,7 +44,11 @@ export class AuthService {
 
   async signUpWithPassword(email: string, password: string): Promise<{ needsEmailConfirm: boolean }> {
     if (!this.supabase.isConfigured()) {
-      throw new Error('Configure o Supabase em environment.ts antes de criar conta.');
+      throw new Error(
+        environment.production
+          ? 'Supabase não configurado no deploy (SUPABASE_URL e SUPABASE_ANON_KEY).'
+          : 'Configure o Supabase em environment.ts antes de criar conta.',
+      );
     }
     const { data, error } = await this.supabase.client.auth.signUp({ email, password });
     if (error) throw error;

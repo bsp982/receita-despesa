@@ -1,5 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { environment } from '../environments/environment';
 import { AuthService } from './auth.service';
 import { SupabaseService } from './supabase.service';
 
@@ -11,7 +12,7 @@ import { SupabaseService } from './supabase.service';
 })
 export class LoginComponent {
   private readonly auth = inject(AuthService);
-  readonly supabase = inject(SupabaseService);
+  private readonly supabase = inject(SupabaseService);
 
   email = '';
   password = '';
@@ -27,7 +28,11 @@ export class LoginComponent {
 
   async entrar(): Promise<void> {
     if (!this.supabase.isConfigured()) {
-      this.erro.set('Configure supabaseUrl e supabaseAnonKey em src/environments/environment.ts');
+      this.erro.set(
+        environment.production
+          ? 'Serviço indisponível: o ambiente de produção precisa das variáveis SUPABASE_URL e SUPABASE_ANON_KEY na hospedagem.'
+          : 'Configure supabaseUrl e supabaseAnonKey em src/environments/environment.ts',
+      );
       return;
     }
     this.erro.set(null);
@@ -45,7 +50,11 @@ export class LoginComponent {
 
   async criarConta(): Promise<void> {
     if (!this.supabase.isConfigured()) {
-      this.erro.set('Configure supabaseUrl e supabaseAnonKey em src/environments/environment.ts');
+      this.erro.set(
+        environment.production
+          ? 'Serviço indisponível: o ambiente de produção precisa das variáveis SUPABASE_URL e SUPABASE_ANON_KEY na hospedagem.'
+          : 'Configure supabaseUrl e supabaseAnonKey em src/environments/environment.ts',
+      );
       return;
     }
     this.erro.set(null);

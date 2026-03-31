@@ -19,7 +19,9 @@ export class SupabaseService {
   get client(): SupabaseClient {
     if (!this.isConfigured()) {
       throw new Error(
-        'Supabase não configurado: preencha supabaseUrl e supabaseAnonKey em src/environments/environment.ts',
+        environment.production
+          ? 'Supabase não está configurado nesta instalação (variáveis de ambiente em falta no deploy).'
+          : 'Supabase não configurado: preencha supabaseUrl e supabaseAnonKey em src/environments/environment.ts',
       );
     }
     if (!this._client) {
