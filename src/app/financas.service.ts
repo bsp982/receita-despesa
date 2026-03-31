@@ -1,4 +1,7 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import type { User } from '@supabase/supabase-js';
+import { AuthService } from './auth.service';
+import { SupabaseService } from './supabase.service';
 
 export interface Receita {
   id: string;
@@ -25,13 +28,10 @@ export interface FechamentoMensal {
   totalReceitas: number;
   totalDespesas: number;
   saldo: number;
-  /** Quanto o total daquele tipo representa da receita do mês (0 se não houver receita). */
   porTipo: { tipo: string; valor: number; percentual: number }[];
 }
 
-const STORAGE_KEY = 'receita-despesa:v1';
-
-const DEFAULT_TIPOS = [
+export const DEFAULT_TIPOS = [
   'Moradia',
   'Alimentação',
   'Transporte',
@@ -45,13 +45,14 @@ const DEFAULT_TIPOS = [
 
 @Injectable({ providedIn: 'root' })
 export class FinancasService {
+  private readonly supabase = inject(SupabaseService);
+  private readonly auth = inject(AuthService);
+
   readonly receitas = signal<Receita[]>([]);
   readonly despesas = signal<Despesa[]>([]);
   readonly tiposDespesa = signal<string[]>([...DEFAULT_TIPOS]);
 
-  constructor() {
-    this.hydrateFromStorage();
-  }
+  readonly syncInProgress = signal(false);
 
   todayISO(): string {
     const t = new Date();
@@ -65,49 +66,128 @@ export class FinancasService {
     return `${t.getFullYear()}-${z(t.getMonth() + 1)}`;
   }
 
-  addReceita(data: string, descricao: string, valor: number): void {
-    const list = this.receitas();
-    this.receitas.set([
-      ...list,
-      { id: crypto.randomUUID(), data, descricao: descricao.trim(), valor: Math.max(0, valor) },
-    ]);
-    this.persist();
+  clear(): void {
+    this.receitas.set([]);
+    this.despesas.set([]);
+    this.tiposDespesa.set([...DEFAULT_TIPOS]);
   }
 
-  removeReceita(id: string): void {
-    this.receitas.set(this.receitas().filter((r) => r.id !== id));
-    this.persist();
+  async syncForUser(user: User | null): Promise<void> {
+    if (!user) {
+      this.clear();
+      return;
+    }
+    await this.loadFromSupabase(user.id);
   }
 
-  addDespesa(data: string, descricao: string, valor: number, tipo: string): void {
+  private async loadFromSupabase(userId: string): Promise<void> {
+    const sb = this.supabase.client;
+    this.syncInProgress.set(true);
+    try {
+      const [recRes, desRes, tipRes] = await Promise.all([
+        sb.from('receitas').select('id,data,descricao,valor').eq('user_id', userId),
+        sb.from('despesas').select('id,data,descricao,valor,tipo').eq('user_id', userId),
+        sb.from('tipos_despesa').select('nome').eq('user_id', userId),
+      ]);
+      if (recRes.error) raiseSupabaseError(recRes.error);
+      if (desRes.error) raiseSupabaseError(desRes.error);
+      if (tipRes.error) raiseSupabaseError(tipRes.error);
+
+      const tiposSalvos = (tipRes.data ?? []).map((r) => String(r['nome']));
+      this.tiposDespesa.set(mergeTipos(DEFAULT_TIPOS, tiposSalvos));
+
+      this.receitas.set(
+        (recRes.data ?? []).map((row) => ({
+          id: String(row['id']),
+          data: String(row['data']).slice(0, 10),
+          descricao: String(row['descricao']),
+          valor: toNum(row['valor']),
+        })),
+      );
+      this.despesas.set(
+        (desRes.data ?? []).map((row) => ({
+          id: String(row['id']),
+          data: String(row['data']).slice(0, 10),
+          descricao: String(row['descricao']),
+          valor: toNum(row['valor']),
+          tipo: String(row['tipo']),
+        })),
+      );
+    } finally {
+      this.syncInProgress.set(false);
+    }
+  }
+
+  async addReceita(data: string, descricao: string, valor: number): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
+    const desc = descricao.trim();
+    const v = Math.max(0, valor);
+    const { data: row, error } = await this.supabase.client
+      .from('receitas')
+      .insert({ user_id: uid, data, descricao: desc, valor: v })
+      .select('id')
+      .single();
+    if (error) raiseSupabaseError(error);
+    const id = String(row['id']);
+    this.receitas.update((list) => [{ id, data, descricao: desc, valor: v }, ...list]);
+  }
+
+  async removeReceita(id: string): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
+    const { error } = await this.supabase.client.from('receitas').delete().eq('id', id).eq('user_id', uid);
+    if (error) raiseSupabaseError(error);
+    this.receitas.update((list) => list.filter((r) => r.id !== id));
+  }
+
+  async addDespesa(data: string, descricao: string, valor: number, tipo: string): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
     const t = tipo.trim();
-    this.ensureTipo(t);
-    this.despesas.set([
-      ...this.despesas(),
-      {
-        id: crypto.randomUUID(),
-        data,
-        descricao: descricao.trim(),
-        valor: Math.max(0, valor),
-        tipo: t,
-      },
-    ]);
-    this.persist();
+    const desc = descricao.trim();
+    const v = Math.max(0, valor);
+    await this.ensureTipoRemote(uid, t);
+    const { data: row, error } = await this.supabase.client
+      .from('despesas')
+      .insert({ user_id: uid, data, descricao: desc, valor: v, tipo: t })
+      .select('id')
+      .single();
+    if (error) raiseSupabaseError(error);
+    const id = String(row['id']);
+    this.despesas.update((list) => [{ id, data, descricao: desc, valor: v, tipo: t }, ...list]);
   }
 
-  removeDespesa(id: string): void {
-    this.despesas.set(this.despesas().filter((d) => d.id !== id));
-    this.persist();
+  async removeDespesa(id: string): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
+    const { error } = await this.supabase.client.from('despesas').delete().eq('id', id).eq('user_id', uid);
+    if (error) raiseSupabaseError(error);
+    this.despesas.update((list) => list.filter((d) => d.id !== id));
   }
 
-  ensureTipo(nome: string): void {
+  async ensureTipo(nome: string): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) return;
     const n = nome.trim();
     if (!n) return;
+    await this.ensureTipoRemote(uid, n);
     const tipos = this.tiposDespesa();
     if (!tipos.includes(n)) {
       this.tiposDespesa.set([...tipos, n].sort((a, b) => a.localeCompare(b, 'pt-BR')));
-      this.persist();
     }
+  }
+
+  private async ensureTipoRemote(userId: string, nome: string): Promise<void> {
+    const n = nome.trim();
+    if (!n) return;
+    const tipos = this.tiposDespesa();
+    if (tipos.includes(n)) return;
+    const { error } = await this.supabase.client
+      .from('tipos_despesa')
+      .upsert({ user_id: userId, nome: n }, { onConflict: 'user_id,nome' });
+    if (error) raiseSupabaseError(error);
+    this.tiposDespesa.set([...tipos, n].sort((a, b) => a.localeCompare(b, 'pt-BR')));
   }
 
   computeMonthlyClosing(mes: string): FechamentoMensal {
@@ -140,30 +220,55 @@ export class FinancasService {
     URL.revokeObjectURL(a.href);
   }
 
-  importFromParsed(data: unknown): void {
+  async importFromParsed(data: unknown): Promise<void> {
+    const uid = this.auth.user()?.id;
+    if (!uid) throw new Error('Sem sessão');
     const normalized = normalizeStore(data);
-    this.receitas.set(normalized.receitas);
-    this.despesas.set(normalized.despesas);
-    this.tiposDespesa.set(normalized.tiposDespesa);
-    this.persist();
-  }
+    const sb = this.supabase.client;
 
-  private hydrateFromStorage(): void {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as unknown;
-      const n = normalizeStore(parsed);
-      this.receitas.set(n.receitas);
-      this.despesas.set(n.despesas);
-      this.tiposDespesa.set(n.tiposDespesa);
-    } catch {
-      /* ignora JSON inválido */
+    const { error: e1 } = await sb.from('despesas').delete().eq('user_id', uid);
+    if (e1) raiseSupabaseError(e1);
+    const { error: e2 } = await sb.from('receitas').delete().eq('user_id', uid);
+    if (e2) raiseSupabaseError(e2);
+    const { error: e3 } = await sb.from('tipos_despesa').delete().eq('user_id', uid);
+    if (e3) raiseSupabaseError(e3);
+
+    const tiposExtras = [
+      ...new Set(normalized.tiposDespesa.filter((t) => !DEFAULT_TIPOS.includes(t))),
+    ];
+    if (tiposExtras.length) {
+      const { error: e4 } = await sb.from('tipos_despesa').insert(
+        tiposExtras.map((nome) => ({ user_id: uid, nome })),
+      );
+      if (e4) raiseSupabaseError(e4);
     }
-  }
 
-  private persist(): void {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot()));
+    if (normalized.receitas.length) {
+      const { error: e5 } = await sb.from('receitas').insert(
+        normalized.receitas.map((r) => ({
+          user_id: uid,
+          data: r.data,
+          descricao: r.descricao,
+          valor: r.valor,
+        })),
+      );
+      if (e5) raiseSupabaseError(e5);
+    }
+
+    if (normalized.despesas.length) {
+      const { error: e6 } = await sb.from('despesas').insert(
+        normalized.despesas.map((d) => ({
+          user_id: uid,
+          data: d.data,
+          descricao: d.descricao,
+          valor: d.valor,
+          tipo: d.tipo,
+        })),
+      );
+      if (e6) raiseSupabaseError(e6);
+    }
+
+    await this.loadFromSupabase(uid);
   }
 
   private snapshot(): FinancasStore {
@@ -175,18 +280,46 @@ export class FinancasService {
   }
 }
 
-function emptyStore(): FinancasStore {
-  return {
-    receitas: [],
-    despesas: [],
-    tiposDespesa: mergeTipos(DEFAULT_TIPOS, []),
-  };
+/**
+ * 404 / PGRST205: recurso REST não encontrado — em geral tabelas ainda não criadas (rodar schema.sql).
+ */
+function raiseSupabaseError(error: { message?: string; code?: string }): never {
+  const raw = error.message ?? '';
+  const msg = raw.toLowerCase();
+  const code = error.code ?? '';
+  const tabelaEmFalta =
+    code === 'PGRST205' ||
+    code === 'PGRST301' ||
+    msg.includes('schema cache') ||
+    msg.includes('could not find the table') ||
+    (msg.includes('relation') && msg.includes('does not exist')) ||
+    raw.includes('404');
+  if (tabelaEmFalta) {
+    throw new Error(
+      'As tabelas ainda não existem neste projeto. No Supabase: Database → SQL Editor → cola e executa o ficheiro supabase/schema.sql (completo) → Run. Recarrega a app e tenta de novo.',
+    );
+  }
+  throw new Error(raw || 'Erro ao aceder à base de dados.');
+}
+
+function toNum(v: unknown): number {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string') return Math.max(0, Number(v) || 0);
+  return 0;
 }
 
 function mergeTipos(defaults: string[], saved: string[]): string[] {
   const set = new Set(defaults);
   saved.forEach((t) => set.add(t));
   return Array.from(set);
+}
+
+function emptyStore(): FinancasStore {
+  return {
+    receitas: [],
+    despesas: [],
+    tiposDespesa: mergeTipos(DEFAULT_TIPOS, []),
+  };
 }
 
 function normalizeStore(data: unknown): FinancasStore {
